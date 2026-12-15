@@ -1,0 +1,83 @@
+name: Weekly calibration
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Write calibration.json to main (false: dry run)"
+        default: "true"
+  schedule:
+    - cron: "0 4 * * 1" # every Monday, 13:00 in Japan
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+# Fits next week's calibration (one scale for binary and one for multiple
+# choice questions) from resolved questions and, when the rule in
+# calibration.py is met, commits calibration.json to main. The forecasting
+# chain picks it up at its next run. Only resolved questions are read; it makes
+# no forecasts and spends nothing on LLMs.
+#
+# To stop automatic changes: Actions tab -> this workflow -> "..." -> Disable
+# workflow. To undo a change, revert its commit; the next run starts from the
+# file as it then is.
+permissions:
+  contents: write
+
+jobs:
+  calibrate_job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked --group integrations
+      - name: Fit the calibration
+        run: |
+          apply_flag=""
+          if [ "$APPLY" = "true" ]; then apply_flag="--apply"; fi
+          uv run python calibrate.py $apply_flag --summary calibration.md
+        env:
+          APPLY: ${{ inputs.apply || 'true' }}
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+      - name: Show the result in the run page
+        run: cat calibration.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit a changed calibration
+        id: commit
+        run: |
+          if git diff --quiet -- calibration.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add calibration.json
+          git commit -m "Weekly calibration update" -m "$(sed -n '3,4p' calibration.md)"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: Notify Discord of a change
+        if: ${{ steps.commit.outputs.changed == 'true' }}
+        run: |
+          bash .github/scripts/notify_discord.sh "cirrus calibration changed: $(sed -n '3,4p' calibration.md | tr '\n' ' ') $RUN_URL"
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      - name: Notify Discord on failure
+        if: ${{ failure() }}
+        run: |
+          bash .github/scripts/notify_discord.sh "cirrus: the weekly calibration failed. $RUN_URL"
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

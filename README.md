@@ -61,6 +61,10 @@ The report also adds up the official spot peer score (the number the leaderboard
 
 Both are read-only and only read resolved questions.
 
+### Weekly calibration
+
+Before submitting, the aggregate of a binary question has its log-odds multiplied by a scale, and a multiple choice table is raised to a power and renormalized. The scales live in `calibration.json` (1.0 means no change). Every Monday at 13:00 Japan time, `calibrate.yaml` runs `calibrate.py`, which fits the scales on resolved questions only and commits a new `calibration.json` to main when, on questions the fit did not see, the new scale gains at least one standard error over at least 20 questions. A scale moves at most 0.2 a week. The next 30 questions after a change are watched, and the change is undone if it does worse. Records note the calibration in use and the aggregate before it (`final_raw`), so the fit never learns from already calibrated numbers. Disable the workflow to stop automatic changes.
+
 The tournament rules forbid previewing how a bot forecasts on open tournament questions, so `cirrus.py` refuses `--no-publish` in tournament mode. Test changes on the bot testing area instead.
 
 Repository secrets used: `METACULUS_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and, optionally, `DISCORD_WEBHOOK_URL`. A lane whose key is missing is skipped.
