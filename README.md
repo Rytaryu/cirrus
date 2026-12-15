@@ -65,6 +65,13 @@ Both are read-only and only read resolved questions.
 
 Before submitting, the aggregate of a binary question has its log-odds multiplied by a scale, and a multiple choice table is raised to a power and renormalized. The scales live in `calibration.json` (1.0 means no change). Every Monday at 13:00 Japan time, `calibrate.yaml` runs `calibrate.py`, which fits the scales on resolved questions only and commits a new `calibration.json` to main when, on questions the fit did not see, the new scale gains at least one standard error over at least 20 questions. A scale moves at most 0.2 a week. The next 30 questions after a change are watched, and the change is undone if it does worse. Records note the calibration in use and the aggregate before it (`final_raw`), so the fit never learns from already calibrated numbers. Disable the workflow to stop automatic changes.
 
+### Testing a change offline
+
+`offline_eval.py` (and the hand-started `offline_eval.yaml`) tests the code on a branch without submitting anything:
+
+- `replay` forecasts resolved questions again from the research stored in cirrus's private comments, as of the day of the original forecast, and compares the new forecast with the one made at the time, scored on what happened. Only forecasters are paid for (about $0.06 a question). A change is better when it gains at least one standard error over at least 20 questions and no question type loses more than one standard error.
+- `screen` forecasts open questions on the main site (never tournament questions), with Metaculus kept out of the research, and scores them against the community prediction. It can only rule a change out. Reuse one run's research in the next (`--research-from`, or `research_from_run` in the workflow) so that two versions are compared on the same research.
+
 The tournament rules forbid previewing how a bot forecasts on open tournament questions, so `cirrus.py` refuses `--no-publish` in tournament mode. Test changes on the bot testing area instead.
 
 Repository secrets used: `METACULUS_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and, optionally, `DISCORD_WEBHOOK_URL`. A lane whose key is missing is skipped.

@@ -593,3 +593,41 @@ class CirrusTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OfflineEvalTests(unittest.TestCase):
+    """offline_eval's bot, against the same fake providers."""
+
+    def setUp(self) -> None:
+        REQUESTS.clear()
+        DOWN.update(anthropic=False, openai=False)
+        HAIKU_READINGS.clear()
+        os.environ.pop("CIRRUS_LANES", None)
+
+    def test_replay_uses_stored_research_and_the_original_date(self) -> None:
+        import offline_eval
+        from datetime import datetime as real_datetime, timezone
+
+        question = make_question(1)
+        stored = {question.page_url: "STORED RESEARCH from November."}
+        bot = offline_eval.make_bot(stored, hide_metaculus=False)
+        moment = real_datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+        prediction = offline_eval.forecast_one(bot, question, moment)
+        self.assertAlmostEqual(prediction, 0.4)
+        self.assertFalse(any(body.get("tools") for _, body in REQUESTS), "no web search")
+        forecasts = [
+            text for text in (json.dumps(body) for _, body in REQUESTS)
+            if "STORED RESEARCH" in text and "summarize the following research" not in text
+        ]
+        self.assertEqual(len(forecasts), 2)
+        self.assertTrue(all("2026-11-20" in text for text in forecasts))
+
+    def test_screen_research_is_told_to_leave_metaculus_out(self) -> None:
+        import offline_eval
+
+        bot = offline_eval.make_bot({}, hide_metaculus=True)
+        prediction = offline_eval.forecast_one(bot, make_question(2), None)
+        self.assertAlmostEqual(prediction, 0.4)
+        searches = [json.dumps(body) for _, body in REQUESTS if body.get("tools")]
+        self.assertEqual(len(searches), 2)
+        self.assertTrue(all("Do not use metaculus.com" in text for text in searches))
