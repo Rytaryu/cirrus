@@ -63,6 +63,20 @@ jobs:
         uses: astral-sh/setup-uv@v10.3.0
         with:
           version: "0.13.1"
+      # The challenger must forecast as misty (the second bot), never as the
+      # prize-eligible main bot. Stop before anything is submitted if the two
+      # secrets hold the same key or the challenger's is missing.
+      - name: Check the challenger uses its own Metaculus key
+        run: |
+          if [ -z "$CHALLENGER_TOKEN" ]; then
+            echo "::error::METACULUS_TOKEN_CHALLENGER is not set."; exit 1
+          fi
+          if [ "$CHALLENGER_TOKEN" = "$MAIN_TOKEN" ]; then
+            echo "::error::METACULUS_TOKEN_CHALLENGER is the main bot's key. Use the second bot's key."; exit 1
+          fi
+        env:
+          CHALLENGER_TOKEN: ${{ secrets.METACULUS_TOKEN_CHALLENGER }}
+          MAIN_TOKEN: ${{ secrets.METACULUS_TOKEN }}
       - name: Install dependencies
         working-directory: bot
         run: uv sync --locked
