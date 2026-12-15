@@ -86,8 +86,8 @@ LitellmCostTracker._initialized = True
 # provider, a related model whose features it copies, and the provider's list
 # prices in USD per token.
 FALLBACK_PRICES: dict[str, tuple[str, str, dict[str, float]]] = {
-    # GPT-6.2 Astra, released 2026-11-17: $8 / $40, cached input $0.40.
-    "gpt-6.2-astra": (
+    # GPT-6.3 Astra, released 2026-12-11: $8 / $40, cached input $0.40.
+    "gpt-6.3-astra": (
         "openai",
         "gpt-6-astra",
         {
@@ -188,6 +188,9 @@ class ResponsesLlm(GeneralLlm):
 #   gpt     effort medium              $0.149
 #           effort high                $0.220  <- used
 # Expected per question: claude about $0.25, gpt about $0.275.
+# These were measured with the GPT forecaster at effort medium. Since
+# 2026-12-15 it runs GPT-6.3 Astra at effort high, which is not measured yet:
+# reasoning tokens are billed as output, so the GPT lane may cost more.
 
 # Forecasts each lane's forecaster makes per question. With two lanes and 1,
 # each question gets 2 forecasts, one per provider, so neither outweighs the
@@ -206,7 +209,8 @@ LANE_COST_CAP_USD = 1.00
 MAX_CONCURRENT_RESEARCH = 4
 
 # Reasoning effort of the GPT forecaster: low, medium, high, xhigh or max.
-GPT_FORECAST_EFFORT = "medium"
+# medium until 2026-12-15 (GPT-6.2 Astra).
+GPT_FORECAST_EFFORT = "high"
 
 # Reasoning effort of the GPT researcher. More effort lets it plan its searches
 # and look again for what is still missing. Reasoning tokens are billed as output.
@@ -294,17 +298,19 @@ LANES: dict[str, Lane] = {
             timeout=300,
             allowed_tries=2,
         ),
-        # GPT-6.2 Astra ($8 / $40), OpenAI's most capable model. The first test
+        # GPT-6.3 Astra ($8 / $40), OpenAI's most capable model. The first test
         # runs used GPT-6.1 Sol here and the lane cost about $0.14 per question,
         # of which the two forecasts were only $0.02; the judgment step is where
         # the lane's spare budget goes. Reasoning tokens are billed as output,
         # so the effort setting is the main cost control. Until 2026-11-18 this
         # was GPT-6 Astra ($10 / $50); GPT-6.2 Astra is 20% cheaper per token
         # and scores higher on OpenAI's and independent general benchmarks
-        # (none of them measures forecasting). Each lane's record names the
-        # model it used, so forecasts from before and after can be told apart.
+        # (none of them measures forecasting). From 2026-11-18 to 2026-12-15
+        # it was GPT-6.2 Astra at effort medium; GPT-6.3 Astra has the same
+        # token prices. Each lane's record names the model it used, so
+        # forecasts from before and after can be told apart.
         forecaster=lambda: ResponsesLlm(
-            model="openai/gpt-6.2-astra",
+            model="openai/gpt-6.3-astra",
             reasoning={"effort": GPT_FORECAST_EFFORT},
             max_output_tokens=12000,
             timeout=300,
