@@ -62,6 +62,7 @@ from forecasting_tools.helpers.structure_output import (  # noqa: E402
     DEFAULT_STRUCTURE_OUTPUT_MODEL,
 )
 
+import calibration  # noqa: E402
 import main as template  # noqa: E402
 from main import FallTemplateBot2026  # noqa: E402
 
@@ -509,7 +510,11 @@ def notify_discord(message: str) -> None:
 # Version 2 ("design": "pooled"): each lane's forecaster forecasts once from
 # the research of all lanes, so a lane's predictions show its forecaster alone.
 
-RECORD_VERSION = 2
+# Version 3 adds "calibration" (the calibration file's version and the scale
+# used) on binary and multiple choice questions, and "final_raw" (the
+# aggregate before calibration) whenever the scale changed the forecast.
+
+RECORD_VERSION = 3
 RECORD_DESIGN = "pooled"
 _FORECASTER_MARKER = re.compile(r"^\*Forecaster: (\w+)")
 _MAX_RECORDED_PERCENTILES = 11
@@ -537,6 +542,12 @@ def compact_prediction(prediction: object) -> object:
     if type(prediction).__name__ == "PredictionAffirmed":
         return "affirmed"
     return str(prediction)[:200]
+
+
+def calibration_kind(question: object) -> str | None:
+    """"binary" or "multiple_choice" for the question types calibration changes."""
+    name = type(question).__name__
+    return {"BinaryQuestion": "binary", "MultipleChoiceQuestion": "multiple_choice"}.get(name)
 
 
 def bot_version() -> str:
@@ -662,6 +673,10 @@ class Cirrus(FallTemplateBot2026):
         # question URL -> lane -> cost kind -> USD spent on that question.
         self._question_spend: dict[str, dict[str, dict[str, float]]] = {}
         self._research_limiter = asyncio.Semaphore(MAX_CONCURRENT_RESEARCH)
+        # The weekly calibration, read once per run. calibrate.py updates it.
+        self.calibration = calibration.load()
+        # question URL -> (aggregate before calibration, scale used).
+        self._calibrated: dict[str, tuple[object, float]] = {}
 
     @classmethod
     def _llm_config_defaults(cls) -> dict[str, str | GeneralLlm | None]:
@@ -861,6 +876,38 @@ class Cirrus(FallTemplateBot2026):
             """
         )
 
+    # ------------------------------------------------------------ calibration
+
+    async def _aggregate_predictions(self, predictions, question):  # type: ignore[override]
+        """The usual aggregate, then this week's calibration (binary and multiple choice)."""
+        aggregate = await super()._aggregate_predictions(predictions, question)
+        kind = calibration_kind(question)
+        if kind is None:
+            return aggregate
+        scale = (self.calibration.get(kind) or {}).get("scale", 1.0)
+        # Recorded even when nothing changes, so a change can be watched.
+        self._calibrated[question.page_url] = (aggregate, scale)
+        if scale == 1.0:
+            return aggregate
+        try:
+            if kind == "binary":
+                calibrated = calibration.scale_binary(float(aggregate), scale)
+            else:
+                table = {o.option_name: o.probability for o in aggregate.predicted_options}
+                scaled = calibration.scale_options(table, scale)
+                calibrated = type(aggregate)(
+                    predicted_options=[
+                        type(o)(option_name=o.option_name, probability=scaled[o.option_name])
+                        for o in aggregate.predicted_options
+                    ]
+                )
+        except Exception as error:  # noqa: BLE001
+            # Calibration is a small correction: never let it stop a forecast.
+            logger.warning(f"Calibration skipped for {question.page_url}: {error}")
+            self._calibrated[question.page_url] = (aggregate, 1.0)
+            return aggregate
+        return calibrated
+
     # ---------------------------------------------------------------- records
 
     def build_record(
@@ -901,7 +948,20 @@ class Cirrus(FallTemplateBot2026):
             "lanes": lanes,
             "final": compact_prediction(aggregated_prediction),
             "cost": round(final_cost, 4),
+            **self._calibration_fields(question),
         }
+
+    def _calibration_fields(self, question: MetaculusQuestion) -> dict:
+        """What calibration did to this question's forecast, for the record."""
+        if question.page_url not in self._calibrated:
+            return {}
+        raw, scale = self._calibrated[question.page_url]
+        fields: dict = {
+            "calibration": {"version": self.calibration.get("version", 0), "scale": scale}
+        }
+        if scale != 1.0:
+            fields["final_raw"] = compact_prediction(raw)
+        return fields
 
     def _create_comment(
         self,

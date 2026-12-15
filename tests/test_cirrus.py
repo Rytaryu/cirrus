@@ -7,11 +7,13 @@ Run with:  uv run python -m unittest discover -s tests -v
 
 import asyncio
 import json
+import math
 import os
 import re
 import sys
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -471,7 +473,7 @@ class CirrusTests(unittest.TestCase):
             os.environ.pop("GITHUB_SHA")
         report = reports[0]
         record = cirrus.read_record(report.explanation)
-        self.assertEqual(record["cirrus_record"], 2)
+        self.assertEqual(record["cirrus_record"], 3)
         self.assertEqual(record["design"], "pooled")
         self.assertEqual(record["commit"], "abc1234")
         self.assertEqual(record["question"]["type"], "BinaryQuestion")
@@ -482,9 +484,25 @@ class CirrusTests(unittest.TestCase):
         self.assertGreater(record["lanes"]["gpt"]["cost"], 0)
         self.assertGreater(record["lanes"]["gpt"]["cost"], record["lanes"]["gpt"]["research_cost"])
         self.assertEqual(record["final"], 0.4)
+        # With every scale at 1 the forecast is unchanged, but the version is kept.
+        self.assertEqual(record["calibration"], {"version": 0, "scale": 1.0})
+        self.assertNotIn("final_raw", record)
         # The template's own sections are still where it expects them.
         self.assertIn("SUMMARY", report.summary)
         self.assertIn("Probability: 30%", report.first_rationale)
+
+    def test_calibration_scales_the_submitted_forecast_and_keeps_the_raw_one(self) -> None:
+        setting = {"version": 4, "binary": {"scale": 0.5}, "multiple_choice": {"scale": 1.0}}
+        with mock.patch("calibration.load", return_value=setting):
+            _, reports = forecast([make_question(1)])
+        report = reports[0]
+        # 0.4 has log-odds ln(2/3); half of that is ln(sqrt(2/3)).
+        expected = 1 / (1 + math.sqrt(3 / 2))
+        self.assertAlmostEqual(report.prediction, expected, places=6)
+        record = cirrus.read_record(report.explanation)
+        self.assertEqual(record["final_raw"], 0.4)
+        self.assertEqual(record["final"], round(expected, 4))
+        self.assertEqual(record["calibration"], {"version": 4, "scale": 0.5})
 
     def test_record_marks_a_failed_lane(self) -> None:
         DOWN["openai"] = True
