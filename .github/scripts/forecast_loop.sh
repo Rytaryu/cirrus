@@ -5,10 +5,13 @@
 #
 # Environment: POLL_MINUTES, LOOP_MINUTES, ATTEMPT_TIMEOUT_MINUTES,
 # WORKFLOW_FILE, RUN_URL, GH_TOKEN (to read the workflow's state), plus the
-# keys cirrus.py needs. Exits 1 at the end if any attempt failed.
+# keys cirrus.py needs. CIRRUS_ARGS (optional) replaces "--mode tournament";
+# the challenger bot sets it. Exits 1 at the end if any attempt failed.
 set -uo pipefail
 
 here=$(dirname "$0")
+read -r -a cirrus_args <<< "${CIRRUS_ARGS:---mode tournament}"
+name="${CIRRUS_BOT_NAME:-cirrus}"
 poll_seconds=$(( POLL_MINUTES * 60 ))
 deadline=$(( $(date +%s) + LOOP_MINUTES * 60 ))
 attempts=0
@@ -32,7 +35,7 @@ while :; do
   started=$(date +%s)
   attempts=$(( attempts + 1 ))
   echo "::group::Attempt $attempts ($(date -u +%H:%M) UTC)"
-  timeout --kill-after=60 "${ATTEMPT_TIMEOUT_MINUTES}m" uv run python cirrus.py --mode tournament
+  timeout --kill-after=60 "${ATTEMPT_TIMEOUT_MINUTES}m" uv run python cirrus.py "${cirrus_args[@]}"
   status=$?
   echo "::endgroup::"
 
@@ -43,11 +46,11 @@ while :; do
     # Report the first failure of a streak only, so an outage that lasts hours
     # does not post every POLL_MINUTES.
     if [ "$streak" -eq 1 ]; then
-      bash "$here/notify_discord.sh" "cirrus: a forecasting attempt failed (exit code $status). It tries again every $POLL_MINUTES minutes; further failures in a row are not reported. $RUN_URL"
+      bash "$here/notify_discord.sh" "$name: a forecasting attempt failed (exit code $status). It tries again every $POLL_MINUTES minutes; further failures in a row are not reported. $RUN_URL"
     fi
   else
     if [ "$streak" -gt 0 ]; then
-      bash "$here/notify_discord.sh" "cirrus: forecasting works again after $streak failed attempt(s). $RUN_URL"
+      bash "$here/notify_discord.sh" "$name: forecasting works again after $streak failed attempt(s). $RUN_URL"
     fi
     streak=0
   fi
