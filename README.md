@@ -52,6 +52,15 @@ The report counts questions per design; add `--design pooled` (or `separate`) to
 
 It is read-only and only ever lists resolved questions. With `METACULUS_TOKEN` unset (or set to `placeholder`) it sends no `Authorization` header and expects the network to add one, which is how a network secret in a Claude cloud environment works. `python lane_review.py --check` tests access, and `python lane_review.py bot-review ...` runs the stock review tool with the same authentication, limited to resolved questions.
 
+The report also adds up the official spot peer score (the number the leaderboard sums) by bot version, question type and tournament, with a standard error, so a change can be judged on the score that pays. `--project minibench` keeps one tournament.
+
+### Health check and the weekly review
+
+- `health_check.yaml` runs every day at 8:00 Japan time. `health_check.py` checks that the forecasting chain is running, that no run failed in the last day, and that every tournament question that resolved in the last week got a forecast (an unanswered question scores 0). It posts to Discord only when something needs attention.
+- `weekly_review.yaml` runs every Monday at 12:00 Japan time and keeps the lane review of the last 28 days as a run artifact. The Monday decision on whether to adopt a change reads it.
+
+Both are read-only and only read resolved questions.
+
 The tournament rules forbid previewing how a bot forecasts on open tournament questions, so `cirrus.py` refuses `--no-publish` in tournament mode. Test changes on the bot testing area instead.
 
 Repository secrets used: `METACULUS_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and, optionally, `DISCORD_WEBHOOK_URL`. A lane whose key is missing is skipped.
