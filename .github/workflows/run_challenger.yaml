@@ -1,0 +1,92 @@
+name: Challenger bot (secondary bot on MiniBench)
+
+# The challenger is cirrus's second Metaculus account, marked on Metaculus as
+# a secondary bot (not prize eligible). It runs one candidate change, the code
+# on the branch named by the repository variable CHALLENGER_REF (default
+# "challenger"), on a fixed sample of MiniBench questions: 1 in
+# CHALLENGER_SAMPLE_EVERY (default 3), about 40 questions a month at about
+# $0.25 per provider per question, so about $10 per provider a month. The main
+# bot forecasts every MiniBench question, so every sampled question can be
+# compared once it resolves (compare_bots.py, compare_bots.yaml).
+#
+# OFF until the repository variable CHALLENGER_ENABLED is "true". It submits
+# real forecasts with METACULUS_TOKEN_CHALLENGER, so turn it on only after the
+# secondary-bot marking is in place on Metaculus.
+#
+# Nobody looks at the challenger's forecasts on open questions: its logs are as
+# quiet as the main bot's, and the comparison reads resolved questions only.
+#
+# Like the main bot, a run polls for new questions for about LOOP_MINUTES and
+# then starts the next run; the schedule is a backup. To pause: Actions tab ->
+# this workflow -> "..." -> Disable workflow (or set CHALLENGER_ENABLED to
+# anything else; the run in progress then finishes its loop first).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17,47 * * * *" # backup only
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  WORKFLOW_FILE: run_challenger.yaml
+  POLL_MINUTES: 15
+  LOOP_MINUTES: 290
+  ATTEMPT_TIMEOUT_MINUTES: 40
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  CIRRUS_BOT_NAME: cirrus challenger
+
+jobs:
+  challenger_job:
+    if: vars.CHALLENGER_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      # The loop scripts come from the default branch, the bot from the
+      # candidate branch.
+      - name: Check out the scripts
+        uses: actions/checkout@v4
+      - name: Check out the candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.CHALLENGER_REF || 'challenger' }}
+          path: bot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        working-directory: bot
+        run: uv sync --locked
+      - name: Forecast on new MiniBench questions every 15 minutes
+        id: loop
+        working-directory: bot
+        timeout-minutes: 340
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/forecast_loop.sh"
+        env:
+          CIRRUS_ARGS: --mode minibench --sample-every ${{ vars.CHALLENGER_SAMPLE_EVERY || '3' }}
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN_CHALLENGER }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GH_TOKEN: ${{ github.token }}
+      - name: Start the next run
+        if: ${{ !cancelled() && steps.loop.outcome != 'skipped' }}
+        run: bash .github/scripts/start_next_run.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Notify Discord on failure
+        if: ${{ failure() && steps.loop.outcome != 'failure' }}
+        run: |
+          bash .github/scripts/notify_discord.sh "cirrus challenger: \"$WORKFLOW_NAME\" failed outside the forecasting loop. $RUN_URL"
+        env:
+          WORKFLOW_NAME: ${{ github.workflow }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

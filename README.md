@@ -203,6 +203,30 @@ To stop publishing forecasts (dry-run mode):
 - `main.py`: set `publish_reports_to_metaculus=False` in the `FallTemplateBot2026(...)` constructor near the bottom.
 - `main_with_no_framework.py`: set `SUBMIT_PREDICTION = False` at the top.
 
+## The challenger bot
+
+cirrus's second Metaculus account runs one candidate change at a time as a
+secondary bot (marked as such on Metaculus, so it is not prize eligible). The
+candidate is the code on the `challenger` branch (or the branch in the
+repository variable `CHALLENGER_REF`). `run_challenger.yaml` runs it with
+`METACULUS_TOKEN_CHALLENGER` on a fixed 1-in-3 sample of MiniBench questions
+(`--mode minibench --sample-every 3`), about 40 questions and about $10 per
+provider a month. The sample is a hash of the post id, so it never depends on
+anyone's forecasts and the main bot always has a forecast on the same question.
+
+It is off until the repository variable `CHALLENGER_ENABLED` is `true`.
+
+`compare_bots.py` (and `compare_bots.yaml`, Mondays) pairs the two bots' spot
+peer scores on resolved questions only and applies the adoption rule: mean
+difference at least 1 SE above zero, no question type below -1 SE, at least
+20 questions; dropped after 60 questions without passing. Tournament rules
+forbid looking at forecasts on open questions and changing the bot because of
+them, so neither script lists open questions.
+
+```bash
+uv run python compare_bots.py --resolved-since 90 --summary compare.md
+```
+
 ## Reviewing how your bot did
 
 Once your questions start resolving, the community-member-maintained optional
