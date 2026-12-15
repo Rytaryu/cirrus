@@ -1,0 +1,57 @@
+name: Weekly score review
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "How many days back to look for resolved questions"
+        default: "28"
+  schedule:
+    - cron: "0 3 * * 1" # every Monday, 12:00 in Japan
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+# The weekly measurement that the Monday decision reads: the official spot
+# peer score of resolved questions by bot version, question type and
+# tournament, plus each lane's own score. Read-only: it makes no forecasts,
+# spends nothing on LLMs, publishes nothing, and only reads resolved questions.
+# The report is kept as a run artifact for 90 days.
+permissions:
+  contents: read
+
+jobs:
+  review_job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked --group integrations
+      - name: Score resolved questions
+        run: |
+          uv run python lane_review.py \
+            --resolved-since ${{ inputs.days || 28 }} \
+            --output weekly-review.json \
+            --summary weekly-review.md
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+      - name: Show the summary in the run page
+        run: cat weekly-review.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the review
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-review
+          path: |
+            weekly-review.json
+            weekly-review.md
+          retention-days: 90

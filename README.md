@@ -52,6 +52,15 @@ The report counts questions per design; add `--design pooled` (or `separate`) to
 
 It is read-only and only ever lists resolved questions. With `METACULUS_TOKEN` unset (or set to `placeholder`) it sends no `Authorization` header and expects the network to add one, which is how a network secret in a Claude cloud environment works. `python lane_review.py --check` tests access, and `python lane_review.py bot-review ...` runs the stock review tool with the same authentication, limited to resolved questions.
 
+The report also adds up the official spot peer score (the number the leaderboard sums) by bot version, question type and tournament, with a standard error, so a change can be judged on the score that pays. `--project minibench` keeps one tournament.
+
+### Health check and the weekly review
+
+- `health_check.yaml` runs every day at 8:00 Japan time. `health_check.py` checks that the forecasting chain is running, that no run failed in the last day, and that every tournament question that resolved in the last week got a forecast (an unanswered question scores 0). It posts to Discord only when something needs attention.
+- `weekly_review.yaml` runs every Monday at 12:00 Japan time and keeps the lane review of the last 28 days as a run artifact. The Monday decision on whether to adopt a change reads it.
+
+Both are read-only and only read resolved questions.
+
 ### Weekly calibration
 
 Before submitting, the aggregate of a binary question has its log-odds multiplied by a scale, and a multiple choice table is raised to a power and renormalized. The scales live in `calibration.json` (1.0 means no change). Every Monday at 13:00 Japan time, `calibrate.yaml` runs `calibrate.py`, which fits the scales on resolved questions only and commits a new `calibration.json` to main when, on questions the fit did not see, the new scale gains at least one standard error over at least 20 questions. A scale moves at most 0.2 a week. The next 30 questions after a change are watched, and the change is undone if it does worse. Records note the calibration in use and the aggregate before it (`final_raw`), so the fit never learns from already calibrated numbers. Disable the workflow to stop automatic changes.
@@ -197,6 +206,30 @@ This file has no `--mode` flag; it's controlled by the constants at the top of t
 To stop publishing forecasts (dry-run mode):
 - `main.py`: set `publish_reports_to_metaculus=False` in the `FallTemplateBot2026(...)` constructor near the bottom.
 - `main_with_no_framework.py`: set `SUBMIT_PREDICTION = False` at the top.
+
+## The challenger bot
+
+cirrus's second Metaculus account runs one candidate change at a time as a
+secondary bot (marked as such on Metaculus, so it is not prize eligible). The
+candidate is the code on the `challenger` branch (or the branch in the
+repository variable `CHALLENGER_REF`). `run_challenger.yaml` runs it with
+`METACULUS_TOKEN_CHALLENGER` on a fixed 1-in-3 sample of MiniBench questions
+(`--mode minibench --sample-every 3`), about 40 questions and about $10 per
+provider a month. The sample is a hash of the post id, so it never depends on
+anyone's forecasts and the main bot always has a forecast on the same question.
+
+It is off until the repository variable `CHALLENGER_ENABLED` is `true`.
+
+`compare_bots.py` (and `compare_bots.yaml`, Mondays) pairs the two bots' spot
+peer scores on resolved questions only and applies the adoption rule: mean
+difference at least 1 SE above zero, no question type below -1 SE, at least
+20 questions; dropped after 60 questions without passing. Tournament rules
+forbid looking at forecasts on open questions and changing the bot because of
+them, so neither script lists open questions.
+
+```bash
+uv run python compare_bots.py --resolved-since 90 --summary compare.md
+```
 
 ## Reviewing how your bot did
 

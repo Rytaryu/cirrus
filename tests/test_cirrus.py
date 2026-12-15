@@ -464,6 +464,46 @@ class CirrusTests(unittest.TestCase):
             cirrus.parse_args(["--mode", "tournament", "--no-publish"])
         self.assertTrue(cirrus.parse_args(["--mode", "test_questions", "--no-publish"]).no_publish)
         self.assertEqual(cirrus.parse_args([]).mode, "tournament")
+        with self.assertRaises(SystemExit):
+            cirrus.parse_args(["--mode", "minibench", "--no-publish"])
+        self.assertEqual(
+            cirrus.parse_args(["--mode", "minibench", "--sample-every", "3"]).sample_every, 3
+        )
+
+    def test_the_challenger_sample_is_fixed_and_about_one_in_n(self) -> None:
+        questions = [make_question(n) for n in range(1, 601)]
+        first = [q.id_of_post for q in questions if cirrus.in_sample(q, 3)]
+        again = [q.id_of_post for q in questions if cirrus.in_sample(q, 3)]
+        self.assertEqual(first, again)
+        self.assertTrue(150 < len(first) < 250, len(first))
+        self.assertTrue(all(cirrus.in_sample(q, 1) for q in questions[:5]))
+
+    def test_minibench_mode_forecasts_only_the_sample(self) -> None:
+        questions = [make_question(n) for n in range(1, 31)]
+        expected = [q.id_of_post for q in questions if cirrus.in_sample(q, 3)]
+        seen: list[int] = []
+
+        class Bot:
+            class metaculus_client:
+                @staticmethod
+                def get_all_open_questions_from_tournament(tournament):
+                    return questions
+
+            async def forecast_questions(self, sample, return_exceptions=False):
+                seen.extend(q.id_of_post for q in sample)
+                return []
+
+        asyncio.run(cirrus.run(Bot(), "minibench", sample_every=3))
+        self.assertEqual(seen, expected)
+
+    def test_run_message_names_the_challenger(self) -> None:
+        bot, reports = forecast([make_question(1)])
+        os.environ["CIRRUS_BOT_NAME"] = "cirrus challenger"
+        try:
+            message = bot.run_message("minibench", reports, published=True)
+        finally:
+            os.environ.pop("CIRRUS_BOT_NAME")
+        self.assertTrue(message.startswith("cirrus challenger (minibench): submitted 1"), message)
 
     def test_comment_ends_with_a_record_of_each_lane(self) -> None:
         os.environ["GITHUB_SHA"] = "abc1234def"
@@ -542,6 +582,7 @@ class CirrusTests(unittest.TestCase):
         import logging
 
         self.assertEqual(cirrus.log_level_for("tournament"), logging.WARNING)
+        self.assertEqual(cirrus.log_level_for("minibench"), logging.WARNING)
         self.assertEqual(cirrus.log_level_for("test_questions"), logging.INFO)
 
     def test_scrub_hides_key_like_strings(self) -> None:

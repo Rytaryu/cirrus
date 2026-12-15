@@ -189,6 +189,43 @@ class ReportTests(unittest.TestCase):
         self.assertIn("pooled design only", printed.getvalue())
         self.assertIn("Designs: {'pooled': 1}", printed.getvalue())
 
+    def test_spot_peer_score_is_grouped_by_version_type_and_tournament(self) -> None:
+        old = lane_review.score_question(
+            outcome("binary", "yes", spot_peer_score=10.0, project_slug="minibench"),
+            record("2026-11-16T10:00:00Z", [0.8], [0.6], 0.7),
+        )
+        new_record = {**record("2026-11-20T10:00:00Z", [0.8], [0.6], 0.7), "commit": "def5678"}
+        new = [
+            lane_review.score_question(
+                outcome(kind, "yes", post_id=index, spot_peer_score=score,
+                        project_slug="fall-futureeval-2026"),
+                new_record,
+            )
+            for index, (kind, score) in enumerate(
+                [("binary", 20.0), ("binary", 0.0), ("numeric", 4.0)], start=2
+            )
+        ]
+        summary = lane_review.summarize([old, *new])
+        self.assertEqual(
+            summary["peer_by_commit"]["abc1234"],
+            {"questions": 1, "total": 10.0, "mean": 10.0, "standard_error": None},
+        )
+        self.assertEqual(summary["peer_by_commit"]["def5678"]["questions"], 3)
+        self.assertEqual(summary["peer_by_commit"]["def5678"]["mean"], 8.0)
+        self.assertEqual(summary["peer_by_commit"]["def5678"]["standard_error"], 6.11)
+        self.assertEqual(summary["peer_by_type"]["binary"]["total"], 30.0)
+        self.assertEqual(summary["peer_by_project"]["minibench"]["questions"], 1)
+        report = lane_review.render(summary, [old, *new], "test")
+        self.assertIn("### Spot peer score by bot version", report)
+        self.assertIn("| def5678 | 3 | 24.0 | 8.0 | 6.11 |", report)
+        with tempfile.TemporaryDirectory() as folder:
+            saved = Path(folder) / "rows.json"
+            saved.write_text(json.dumps({"title": "test", "rows": [old, *new]}))
+            with redirect_stdout(io.StringIO()) as printed:
+                lane_review.main(["--from-json", str(saved), "--project", "minibench"])
+        self.assertIn("minibench only", printed.getvalue())
+        self.assertIn("1 resolved questions", printed.getvalue())
+
     def test_empty_input_still_renders(self) -> None:
         report = lane_review.render(lane_review.summarize([]), [], "nothing yet")
         self.assertIn("0 resolved questions", report)

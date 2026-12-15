@@ -1,0 +1,52 @@
+name: Daily health check
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 23 * * *" # every day, 8:00 in Japan
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+# Checks that the forecasting chain is alive, that no run failed in the last
+# day, and that no tournament question that resolved in the last week was left
+# without a forecast (each such question scores 0). Read-only: it makes no
+# forecasts, spends nothing on LLMs, and only reads resolved questions.
+# Sends a Discord notice only when something needs attention.
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  health_job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked --group integrations
+      - name: Check health
+        id: check
+        run: uv run python health_check.py --missed-days 7 --summary health.md
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+      - name: Show the result in the run page
+        if: ${{ always() }}
+        run: if [ -f health.md ]; then cat health.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Notify Discord
+        if: ${{ failure() }}
+        run: |
+          bash .github/scripts/notify_discord.sh "cirrus health check needs attention: $(grep '^- ' health.md 2> /dev/null | head -3 | cut -c1-300 | tr '\n' ' ') $RUN_URL"
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextvars
+import hashlib
 import json
 import logging
 import math
@@ -480,6 +481,11 @@ def scrub(text: str, limit: int = 300) -> str:
     """Shorten an error message and blank anything that looks like a key."""
     cleaned = _SECRET_LOOKING.sub("[redacted]", text).replace("\n", " ")
     return cleaned if len(cleaned) <= limit else cleaned[:limit] + "..."
+
+
+def bot_name() -> str:
+    """How this bot names itself in Discord: "cirrus", or CIRRUS_BOT_NAME for the challenger."""
+    return os.getenv("CIRRUS_BOT_NAME", "").strip() or "cirrus"
 
 
 def notify_discord(message: str) -> None:
@@ -1029,7 +1035,7 @@ class Cirrus(FallTemplateBot2026):
             return None
 
         verb = "submitted" if published else "produced without submitting"
-        lines = [f"cirrus ({run_mode}): {verb} {len(done)} forecast(s), {len(failed)} question(s) failed."]
+        lines = [f"{bot_name()} ({run_mode}): {verb} {len(done)} forecast(s), {len(failed)} question(s) failed."]
         if closed:
             urls = [question_url_of(error) or "(link unknown)" for error in closed]
             lines.append(
@@ -1071,10 +1077,15 @@ class Cirrus(FallTemplateBot2026):
 # ENTRY POINT
 # =============================================================================
 
-RunMode = Literal["tournament", "metaculus_cup", "test_questions"]
+RunMode = Literal["tournament", "minibench", "metaculus_cup", "test_questions"]
+
+# Modes that forecast on open prize questions. Their forecasts must stay
+# private until the questions close: no dry runs, no detailed logs.
+LIVE_MODES = ("tournament", "minibench")
 
 TOURNAMENT_URLS = {
     "tournament": "https://www.metaculus.com/tournament/fall-futureeval-2026/",
+    "minibench": "https://www.metaculus.com/tournament/minibench/",
     "metaculus_cup": "https://www.metaculus.com/tournament/metaculus-cup-fall-2026/",
     "test_questions": "https://www.metaculus.com/tournament/bot-testing-area/",
 }
@@ -1095,8 +1106,34 @@ def pick_sample(questions: list[MetaculusQuestion], limit: int) -> list[Metaculu
     return picked
 
 
-async def run(bot: Cirrus, run_mode: RunMode, max_questions: int = 0) -> list:
+def in_sample(question: MetaculusQuestion, sample_every: int) -> bool:
+    """
+    Whether a question belongs to the fixed 1-in-`sample_every` sample.
+
+    The challenger bot forecasts only part of MiniBench to stay within the test
+    budget. The sample depends on the question alone (a hash of its post id),
+    never on what anyone forecast, so it is the same in every run, it is not
+    picked by looking at open questions, and the main bot always has a forecast
+    on the same question to compare with once it resolves.
+    """
+    if sample_every <= 1:
+        return True
+    post_id = getattr(question, "id_of_post", None) or getattr(question, "id_of_question", None)
+    digest = hashlib.sha256(f"cirrus-sample:{post_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") % sample_every == 0
+
+
+async def run(
+    bot: Cirrus, run_mode: RunMode, max_questions: int = 0, sample_every: int = 1
+) -> list:
     client = MetaculusClient()
+    if run_mode == "minibench":
+        questions = bot.metaculus_client.get_all_open_questions_from_tournament(
+            client.CURRENT_MINIBENCH_ID
+        )
+        sample = [question for question in questions if in_sample(question, sample_every)]
+        print(f"MiniBench: {len(sample)} of {len(questions)} open question(s) are in the sample.\n")
+        return list(await bot.forecast_questions(sample, return_exceptions=True))
     if run_mode == "tournament":
         seasonal_reports = await bot.forecast_on_tournament(
             client.CURRENT_AI_COMPETITION_ID, return_exceptions=True
@@ -1128,9 +1165,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--mode",
         type=str,
-        choices=["tournament", "metaculus_cup", "test_questions"],
+        choices=["tournament", "minibench", "metaculus_cup", "test_questions"],
         default="tournament",
-        help="What to forecast on (default: tournament)",
+        help="What to forecast on (default: tournament). minibench forecasts on "
+        "MiniBench only and is what the challenger bot runs.",
     )
     parser.add_argument(
         "--lanes",
@@ -1147,16 +1185,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "one per question type first (default: 0 = all)",
     )
     parser.add_argument(
+        "--sample-every",
+        type=int,
+        default=1,
+        help="In minibench mode, forecast only on a fixed 1-in-N sample of the "
+        "questions (default: 1 = all). See in_sample.",
+    )
+    parser.add_argument(
         "--no-publish",
         action="store_true",
         help="Forecast without submitting anything to Metaculus",
     )
     args = parser.parse_args(argv)
-    if args.mode == "tournament" and args.no_publish:
+    if args.mode in LIVE_MODES and args.no_publish:
         # Tournament rules: a bot maker may not preview how the bot forecasts
         # on open tournament questions. A dry run there would be such a preview.
         parser.error(
-            "--no-publish cannot be used with --mode tournament: the tournament "
+            f"--no-publish cannot be used with --mode {args.mode}: the tournament "
             "rules forbid previewing forecasts on open tournament questions. "
             "Use --mode test_questions for dry runs."
         )
@@ -1170,7 +1215,7 @@ def log_level_for(run_mode: str) -> int:
     open tournament questions should stay private until the questions close.
     Warnings, errors, costs and question links are still shown.
     """
-    return logging.WARNING if run_mode == "tournament" else logging.INFO
+    return logging.WARNING if run_mode in LIVE_MODES else logging.INFO
 
 
 def main() -> None:
@@ -1196,7 +1241,7 @@ def main() -> None:
         )
     print(f"Lanes: {[lane.name for lane in lanes]}")
     if log_level_for(run_mode) > logging.INFO:
-        print("Detailed logs are off in tournament mode; see the comments on Metaculus.")
+        print("Detailed logs are off on open prize questions; see the comments on Metaculus.")
     print()
 
     bot = Cirrus(
@@ -1210,7 +1255,7 @@ def main() -> None:
 
     # One event loop for the whole run: the bot's semaphore and the provider
     # clients must not be shared between loops.
-    forecast_reports = asyncio.run(run(bot, run_mode, args.max_questions))
+    forecast_reports = asyncio.run(run(bot, run_mode, args.max_questions, args.sample_every))
     # A question that closed while the bot was still forecasting it is a missed
     # deadline, not a failure: it is reported but does not fail the run.
     closed, forecast_reports = split_closed(forecast_reports)
