@@ -188,9 +188,9 @@ class ResponsesLlm(GeneralLlm):
 #   gpt     effort medium              $0.149
 #           effort high                $0.220  <- used
 # Expected per question: claude about $0.25, gpt about $0.275.
-# These were measured with the GPT forecaster at effort medium. Since
-# 2026-12-15 it runs GPT-6.3 Astra at effort high, which is not measured yet:
-# reasoning tokens are billed as output, so the GPT lane may cost more.
+# These were measured with GPT-6.2 Astra as the GPT forecaster at effort
+# medium. Since 2026-12-15 it is GPT-6.3 Astra at the same effort and the same
+# token prices; its own token use is not measured yet.
 
 # Forecasts each lane's forecaster makes per question. With two lanes and 1,
 # each question gets 2 forecasts, one per provider, so neither outweighs the
@@ -209,8 +209,7 @@ LANE_COST_CAP_USD = 1.00
 MAX_CONCURRENT_RESEARCH = 4
 
 # Reasoning effort of the GPT forecaster: low, medium, high, xhigh or max.
-# medium until 2026-12-15 (GPT-6.2 Astra).
-GPT_FORECAST_EFFORT = "high"
+GPT_FORECAST_EFFORT = "medium"
 
 # Reasoning effort of the GPT researcher. More effort lets it plan its searches
 # and look again for what is still missing. Reasoning tokens are billed as output.
@@ -306,8 +305,7 @@ LANES: dict[str, Lane] = {
         # was GPT-6 Astra ($10 / $50); GPT-6.2 Astra is 20% cheaper per token
         # and scores higher on OpenAI's and independent general benchmarks
         # (none of them measures forecasting). From 2026-11-18 to 2026-12-15
-        # it was GPT-6.2 Astra at effort medium; GPT-6.3 Astra has the same
-        # token prices. Each lane's record names the model it used, so
+        # it was GPT-6.2 Astra; GPT-6.3 Astra has the same token prices. Each lane's record names the model it used, so
         # forecasts from before and after can be told apart.
         forecaster=lambda: ResponsesLlm(
             model="openai/gpt-6.3-astra",
