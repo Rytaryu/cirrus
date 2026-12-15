@@ -234,6 +234,7 @@ def score_question(outcome: dict, record: dict | None) -> dict:
         "type": question_type,
         "resolution": resolution,
         "spot_peer_score": outcome.get("spot_peer_score"),
+        "project": outcome.get("project_slug"),
         "commit": record.get("commit") if record else None,
         # Record version 1 had no design field: each lane forecast from its own
         # research. "pooled": every forecaster read every lane's research.
@@ -296,6 +297,33 @@ def _paired(rows: list[dict], first: str, second: str) -> dict | None:
     }
 
 
+def _peer_stats(scores: list[float]) -> dict:
+    """Count, total, mean and standard error of official spot peer scores."""
+    spread = statistics.stdev(scores) if len(scores) > 1 else None
+    return {
+        "questions": len(scores),
+        "total": round(sum(scores), 2),
+        "mean": _mean(scores),
+        "standard_error": (
+            None if spread is None else round(spread / math.sqrt(len(scores)), 2)
+        ),
+    }
+
+
+def peer_by(rows: list[dict], key: str) -> dict:
+    """
+    Official spot peer score grouped by one row field (commit, type or project).
+
+    This is the number the leaderboard adds up, so it is what a change to the
+    bot has to move. Rows without a score or without the field are left out.
+    """
+    groups: dict = defaultdict(list)
+    for row in rows:
+        if row.get("spot_peer_score") is not None and row.get(key):
+            groups[row[key]].append(row["spot_peer_score"])
+    return {name: _peer_stats(scores) for name, scores in groups.items()}
+
+
 def summarize(rows: list[dict]) -> dict:
     """Totals per lane and for the aggregate, plus head-to-head comparisons."""
     lane_names = list(dict.fromkeys(name for row in rows for name in row["lanes"]))
@@ -338,6 +366,9 @@ def summarize(rows: list[dict]) -> dict:
             "total": round(sum(peer), 2) if peer else None,
             "mean": _mean(peer),
         },
+        "peer_by_commit": peer_by(rows, "commit"),
+        "peer_by_type": peer_by(rows, "type"),
+        "peer_by_project": peer_by(rows, "project"),
         "comparisons": comparisons,
     }
 
@@ -392,6 +423,28 @@ def render(summary: dict, rows: list[dict], title: str) -> str:
         f"Official spot peer score of the submitted forecasts: total {_show(peer['total'])}, "
         f"mean {_show(peer['mean'])} over {peer['questions']} questions.",
         "",
+    ]
+    for heading, key in (
+        ("bot version", "peer_by_commit"),
+        ("question type", "peer_by_type"),
+        ("tournament", "peer_by_project"),
+    ):
+        groups = summary.get(key) or {}
+        if not groups:
+            continue
+        lines += [
+            f"### Spot peer score by {heading}",
+            "",
+            f"| {heading} | questions | total | mean | standard error |",
+            "|---|---|---|---|---|",
+        ]
+        for name, stats in groups.items():
+            lines.append(
+                f"| {name} | {stats['questions']} | {stats['total']} | {_show(stats['mean'])} "
+                f"| {_show(stats['standard_error'])} |"
+            )
+        lines.append("")
+    lines += [
         "## Head to head (same questions only)",
         "",
     ]
@@ -466,6 +519,7 @@ def fetch_rows(days: int, max_comments: int, seconds_between_requests: float) ->
                     "question_type": outcome.question_type,
                     "resolution": outcome.resolution,
                     "spot_peer_score": scores.spot_peer_score if scores else None,
+                    "project_slug": getattr(outcome, "project_slug", None),
                 },
                 standing_record(records[outcome.question_id], outcome.spot_scoring_time),
             )
@@ -532,6 +586,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--design", choices=["separate", "pooled"],
                         help="only score questions whose record has this design "
                         "(the bot switched from separate to pooled on 2026-11-18)")
+    parser.add_argument("--project", metavar="SLUG",
+                        help="only score questions from this tournament, for example "
+                        "fall-futureeval-2026 or minibench")
     parser.add_argument("--max-comments", type=int, default=DEFAULT_MAX_COMMENTS)
     parser.add_argument("--seconds-between-requests", type=float, default=0.7)
     return parser.parse_args(argv)
@@ -558,6 +615,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.design:
         rows = [row for row in rows if row.get("design") == args.design]
         title += f", {args.design} design only"
+    if args.project:
+        rows = [row for row in rows if row.get("project") == args.project]
+        title += f", {args.project} only"
     summary = summarize(rows)
     report = render(summary, rows, title)
     print(report)
