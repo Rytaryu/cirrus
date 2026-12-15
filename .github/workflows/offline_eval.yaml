@@ -1,0 +1,108 @@
+name: Offline test of a change
+
+# Tests the code on a branch without submitting anything (see offline_eval.py).
+# Started by hand or by the weekly analysis, never on a schedule, because it
+# spends API credit: replay costs about $0.06 a question, a fresh screen about
+# $0.25 and a screen that reuses research about $0.06. The run stops at
+# budget_usd. Keep the month's offline tests within the test budget (about $20
+# per provider).
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "replay (resolved questions, can adopt) or screen (open main-site questions vs the crowd, can only rule out)"
+        type: choice
+        options: [replay, screen]
+        default: replay
+      ref:
+        description: "Branch or commit to test"
+        default: main
+      max_questions:
+        description: "Most questions to forecast"
+        default: "40"
+      budget_usd:
+        description: "Stop when this much has been spent"
+        default: "3"
+      resolved_since:
+        description: "replay: questions resolved in the last DAYS days"
+        default: "60"
+      commits:
+        description: "replay: only questions first forecast by these commits (comma separated, optional)"
+        default: ""
+      research_from_run:
+        description: "screen: id of an earlier screen run whose research to reuse (optional)"
+        default: ""
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  offline_job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Check out the code to test
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked --group integrations
+      - name: Get the earlier screen's research
+        if: ${{ inputs.mode == 'screen' && inputs.research_from_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: offline-screen
+          path: earlier
+          run-id: ${{ inputs.research_from_run }}
+          github-token: ${{ github.token }}
+      - name: Run the test
+        run: |
+          set -- "$MODE" --max-questions "$MAX_QUESTIONS" --budget-usd "$BUDGET_USD" \
+            --output "offline-$MODE.json" --summary "offline-$MODE.md"
+          if [ "$MODE" = "replay" ]; then
+            set -- "$@" --resolved-since "$RESOLVED_SINCE"
+            if [ -n "$COMMITS" ]; then set -- "$@" --commits "$COMMITS"; fi
+          elif [ -f earlier/offline-screen.json ]; then
+            set -- "$@" --research-from earlier/offline-screen.json
+          fi
+          uv run python offline_eval.py "$@"
+          if [ -f earlier/offline-screen.json ]; then
+            uv run python offline_eval.py compare earlier/offline-screen.json offline-screen.json \
+              --summary offline-compare.md
+            cat offline-compare.md >> offline-screen.md
+          fi
+        env:
+          MODE: ${{ inputs.mode }}
+          MAX_QUESTIONS: ${{ inputs.max_questions }}
+          BUDGET_USD: ${{ inputs.budget_usd }}
+          RESOLVED_SINCE: ${{ inputs.resolved_since }}
+          COMMITS: ${{ inputs.commits }}
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      - name: Show the result in the run page
+        if: ${{ always() }}
+        run: if [ -f "offline-$MODE.md" ]; then cat "offline-$MODE.md" >> "$GITHUB_STEP_SUMMARY"; fi
+        env:
+          MODE: ${{ inputs.mode }}
+      - name: Keep the result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-${{ inputs.mode }}
+          path: |
+            offline-${{ inputs.mode }}.json
+            offline-${{ inputs.mode }}.md
+          retention-days: 30

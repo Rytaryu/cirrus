@@ -52,6 +52,13 @@ The report counts questions per design; add `--design pooled` (or `separate`) to
 
 It is read-only and only ever lists resolved questions. With `METACULUS_TOKEN` unset (or set to `placeholder`) it sends no `Authorization` header and expects the network to add one, which is how a network secret in a Claude cloud environment works. `python lane_review.py --check` tests access, and `python lane_review.py bot-review ...` runs the stock review tool with the same authentication, limited to resolved questions.
 
+### Testing a change offline
+
+`offline_eval.py` (and the hand-started `offline_eval.yaml`) tests the code on a branch without submitting anything:
+
+- `replay` forecasts resolved questions again from the research stored in cirrus's private comments, as of the day of the original forecast, and compares the new forecast with the one made at the time, scored on what happened. Only forecasters are paid for (about $0.06 a question). A change is better when it gains at least one standard error over at least 20 questions and no question type loses more than one standard error.
+- `screen` forecasts open questions on the main site (never tournament questions), with Metaculus kept out of the research, and scores them against the community prediction. It can only rule a change out. Reuse one run's research in the next (`--research-from`, or `research_from_run` in the workflow) so that two versions are compared on the same research.
+
 The tournament rules forbid previewing how a bot forecasts on open tournament questions, so `cirrus.py` refuses `--no-publish` in tournament mode. Test changes on the bot testing area instead.
 
 Repository secrets used: `METACULUS_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and, optionally, `DISCORD_WEBHOOK_URL`. A lane whose key is missing is skipped.
