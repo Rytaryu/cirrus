@@ -1,0 +1,55 @@
+name: Compare the challenger with the main bot
+
+# Pairs the two bots' spot peer scores on resolved questions and applies the
+# adoption rule (compare_bots.py). Read-only: no LLM calls, nothing submitted,
+# no open questions listed. Runs on Mondays while the challenger is on, and by
+# hand at any time.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Questions resolved in the last DAYS days"
+        default: "90"
+      commits:
+        description: "Only these challenger commits (comma separated, optional)"
+        default: ""
+  schedule:
+    - cron: "30 3 * * 1" # Monday 12:30 JST
+
+permissions:
+  contents: read
+
+jobs:
+  compare_job:
+    if: vars.CHALLENGER_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked --group integrations
+      - name: Compare
+        run: |
+          uv run python compare_bots.py --resolved-since "$DAYS" --commits "$COMMITS" \
+            --output compare.json --summary compare.md
+          cat compare.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          DAYS: ${{ inputs.days || '90' }}
+          COMMITS: ${{ inputs.commits }}
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          METACULUS_TOKEN_CHALLENGER: ${{ secrets.METACULUS_TOKEN_CHALLENGER }}
+      - name: Keep the result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: compare-bots
+          path: |
+            compare.json
+            compare.md
+          retention-days: 90
