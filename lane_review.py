@@ -239,6 +239,11 @@ def score_question(outcome: dict, record: dict | None) -> dict:
         # Record version 1 had no design field: each lane forecast from its own
         # research. "pooled": every forecaster read every lane's research.
         "design": record.get("design", "separate") if record else None,
+        # For calibrate.py: when the forecast was made, what the aggregate was
+        # before calibration, and which calibration file version was in use.
+        "time": record.get("time") if record else None,
+        "final_raw": _rounded(record.get("final_raw", record.get("final"))) if record else None,
+        "calibration_version": (record.get("calibration") or {}).get("version") if record else None,
         "lanes": {},
         "final": None,
     }
