@@ -185,7 +185,7 @@ class CirrusTests(unittest.TestCase):
             self.assertIn("Research report from the claude lane", report.explanation)
             self.assertIn("Research report from the gpt lane", report.explanation)
             self.assertIn("*Forecaster: claude (anthropic/claude-opus-5-5)*", report.explanation)
-            self.assertIn("*Forecaster: gpt (openai/gpt-6.2-astra)*", report.explanation)
+            self.assertIn("*Forecaster: gpt (openai/gpt-6.3-astra)*", report.explanation)
             # The note written before the search is kept, not read as the answer.
             self.assertIn("Let me look that up.", report.explanation)
             self.assertIn("GPT RESEARCH", report.explanation)
@@ -201,13 +201,13 @@ class CirrusTests(unittest.TestCase):
         self.assertIn(("/v1/messages", "claude-opus-5-5", "null"), seen)
         self.assertIn(("/v1/messages", "claude-haiku-5-5", "null"), seen)
         self.assertIn(("/v1/responses", "gpt-6.1-sol", gpt_search), seen)
-        self.assertIn(("/v1/responses", "gpt-6.2-astra", "null"), seen)
+        self.assertIn(("/v1/responses", "gpt-6.3-astra", "null"), seen)
         self.assertIn(("/v1/responses", "gpt-6-luna", "null"), seen)
         sonnet = next(body for _, body in REQUESTS if body["model"] == "claude-sonnet-5-5")
         self.assertEqual(sonnet["output_config"], {"effort": cirrus.CLAUDE_RESEARCH_EFFORT})
         efforts = {body["model"]: body.get("reasoning") for path, body in REQUESTS if path == "/v1/responses"}
         self.assertEqual(efforts["gpt-6.1-sol"]["effort"], cirrus.GPT_RESEARCH_EFFORT)
-        self.assertEqual(efforts["gpt-6.2-astra"]["effort"], cirrus.GPT_FORECAST_EFFORT)
+        self.assertEqual(efforts["gpt-6.3-astra"]["effort"], cirrus.GPT_FORECAST_EFFORT)
 
     def test_every_forecaster_reads_every_lanes_research(self) -> None:
         forecast([make_question(1)])
@@ -375,14 +375,14 @@ class CirrusTests(unittest.TestCase):
         try:
             # As after a failed download: litellm knows neither model.
             self.assertEqual(sorted(cirrus.add_missing_prices()), sorted(cirrus.FALLBACK_PRICES))
-            astra = litellm.model_cost["gpt-6.2-astra"]
+            astra = litellm.model_cost["gpt-6.3-astra"]
             self.assertEqual(astra["litellm_provider"], "openai")
             self.assertEqual((astra["input_cost_per_token"], astra["output_cost_per_token"]), (8e-6, 4e-5))
             # Tiered prices of the copied model are not carried over.
             self.assertNotIn("input_cost_per_token_above_272k_tokens", astra)
             self.assertTrue(astra["supports_reasoning"])
             cost = litellm.cost_per_token(
-                model="gpt-6.2-astra", prompt_tokens=1000, completion_tokens=100
+                model="gpt-6.3-astra", prompt_tokens=1000, completion_tokens=100
             )
             self.assertAlmostEqual(sum(cost), 8e-6 * 1000 + 4e-5 * 100, places=9)
             # Once litellm has a price, it is left alone.

@@ -9,7 +9,7 @@ Every question is handled by two **lanes**, one per AI provider:
 | Lane | Research (with the provider's web search) | Forecast | Parsing and summaries |
 | --- | --- | --- | --- |
 | `claude` | Claude Sonnet 5.5, effort high, up to 7 searches | Claude Opus 5.5, 1 per question | Claude Haiku 5.5 |
-| `gpt` | GPT-6.1 Sol, reasoning high, high search context | GPT-6.2 Astra, 1 per question | GPT-6 Luna |
+| `gpt` | GPT-6.1 Sol, reasoning high, high search context | GPT-6.3 Astra, 1 per question | GPT-6 Luna |
 
 1. Both researchers search the web at the same time, each on its own.
 2. Their two reports are joined into one research text.
@@ -20,7 +20,7 @@ So every forecast draws on two independent sources, and the two forecasts differ
 
 **Parsing.** The parser model reads each forecast's final numbers twice. If the two readings differ, it reads a third time and the reading two of the three agree on is used; only if all three differ is that forecast dropped.
 
-**Budget.** Each provider's API credits come with a subscription, about $100 a month; production may use $80 of each, planned for 300 questions a month, which is $0.27 per provider per question on average. The research settings are chosen to use that average, measured on test questions: Claude about $0.25 and GPT about $0.275 per question, most of it research; a hard question can cost much more. A lane whose research costs more than $1.00 on one question sits that question out (`LANE_COST_CAP_USD`), which only catches runaway cases.
+**Budget.** Each provider's API credits come with a subscription, about $100 a month; production may use $80 of each, planned for 300 questions a month, which is $0.27 per provider per question on average. The research settings are chosen to use that average, measured on test questions: Claude about $0.25 and GPT about $0.275 per question, most of it research (GPT measured with GPT-6.2 Astra as its forecaster; GPT-6.3 Astra since 15 December 2026 has the same token prices); a hard question can cost much more. A lane whose research costs more than $1.00 on one question sits that question out (`LANE_COST_CAP_USD`), which only catches runaway cases.
 
 The code is in [`cirrus.py`](cirrus.py); the models and limits are in its `CONFIGURATION` section. `main.py` is the unmodified template, which `cirrus.py` builds on.
 
