@@ -22,6 +22,8 @@ DOWN = {"anthropic": False, "openai": False}
 # Probabilities Haiku "reads" on its next parser calls, one per call. When it
 # runs out it reads the forecast correctly again.
 HAIKU_READINGS: list[float] = []
+# What Luna answers to every parser call instead of reading the forecast.
+LUNA_SAYS: list[str] = []
 CLAUDE_FORECAST = "(a) Two months are left ... Probability: 30%"
 GPT_FORECAST = "(a) Two months are left ... Probability: 50%"
 
@@ -88,7 +90,7 @@ class FakeProviders(BaseHTTPRequestHandler):
                 message(1, "GPT RESEARCH: the latest figure is 12 ([source](https://example.org/b))."),
             ]
         elif is_parser:
-            output.append(message(1, json.dumps({"prediction_in_decimal": _probability_in(flat)})))
+            output.append(message(1, LUNA_SAYS[0] if LUNA_SAYS else json.dumps({"prediction_in_decimal": _probability_in(flat)})))
         elif is_summary:
             output.append(message(1, "GPT summary."))
         else:
@@ -176,6 +178,7 @@ class CirrusTests(unittest.TestCase):
         REQUESTS.clear()
         DOWN.update(anthropic=False, openai=False)
         HAIKU_READINGS.clear()
+        LUNA_SAYS.clear()
         os.environ.pop("CIRRUS_LANES", None)
 
     def test_both_lanes_are_aggregated(self) -> None:
@@ -280,6 +283,31 @@ class CirrusTests(unittest.TestCase):
         self.assertEqual(len(bot.lane_stats["claude"].failed_questions), 1)
         self.assertIn("ParserDisagreement", bot.lane_stats["claude"].failures[0])
         self.assertNotIn("0.35", bot.lane_stats["claude"].failures[0])
+
+    def _failed_gpt_parse(self, luna_says: str) -> tuple[str, str]:
+        """(the lane failure, everything logged or reported) when Luna answers this."""
+        LUNA_SAYS.append(luna_says)
+        with self.assertLogs(level="WARNING") as logs:
+            bot, reports = forecast([make_question(1)])
+        self.assertAlmostEqual(reports[0].prediction, 0.30)  # Claude's alone
+        failure = bot.lane_stats["gpt"].failures[0]
+        everything = "\n".join([*logs.output, failure, str(reports[0].errors)])
+        self.assertIn("details hidden", everything)
+        return failure, everything
+
+    def test_declined_forecast_is_dropped_without_quoting_it(self) -> None:
+        failure, everything = self._failed_gpt_parse(
+            "The answer is not explicitly given in the text."
+        )
+        self.assertIn("ParserFailed: The parser declined", failure)
+        self.assertNotIn("Two months are left", everything)
+        self.assertNotIn("50%", everything)
+
+    def test_unreadable_reply_is_not_quoted(self) -> None:
+        failure, everything = self._failed_gpt_parse('{"prediction_in_decimal": "0.5012 maybe"}')
+        self.assertIn("could not be read as a forecast", failure)
+        self.assertNotIn("0.5012", everything)
+        self.assertNotIn("50%", everything)
 
     def test_both_lanes_down_fails_the_question(self) -> None:
         DOWN.update(anthropic=True, openai=True)
@@ -602,6 +630,7 @@ class OfflineEvalTests(unittest.TestCase):
         REQUESTS.clear()
         DOWN.update(anthropic=False, openai=False)
         HAIKU_READINGS.clear()
+        LUNA_SAYS.clear()
         os.environ.pop("CIRRUS_LANES", None)
 
     def test_replay_uses_stored_research_and_the_original_date(self) -> None:
