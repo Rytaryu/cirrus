@@ -410,8 +410,14 @@ class LaneCostCapReached(RuntimeError):
 # that answer is used; if all three differ, the forecast is dropped as before.
 # The extra reading is one parser call, well under a cent.
 #
-# Neither the log line nor the error shows the readings: the logs of this
-# public repository should not show forecasts on questions that are still open.
+# The parser may also decline to read a forecast. The template tells it to when
+# the text treats the question as already resolved, because such a text usually
+# rests on a misunderstanding. That lane then has no forecast, by design.
+#
+# No log line or error shows the readings or the forecaster's text: the logs of
+# this public repository should not show forecasts on questions that are still
+# open. forecasting-tools does quote both when it cannot read a reply, so
+# HideForecastText and ParserFailed cut that out.
 
 PARSE_TIEBREAK_READINGS = 1
 
@@ -422,6 +428,41 @@ _template_structure_output = template.structure_output
 
 class ParserDisagreement(ValueError):
     """The parser read a forecast several ways and no reading had a majority."""
+
+
+class ParserFailed(ValueError):
+    """The parser gave no usable reading. The message never quotes the forecast."""
+
+
+# forecasting-tools starts its errors about unreadable replies with these
+# phrases and then quotes the reply and the parser's whole input.
+_PARSER_ERROR_PHRASES = (
+    "Error transforming response to type",
+    "Model did not return",
+)
+
+
+class HideForecastText(logging.Filter):
+    """Cuts quoted forecasts from forecasting-tools' parser warnings."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        starts = [message.find(p) for p in _PARSER_ERROR_PHRASES if p in message]
+        if starts:
+            record.msg = (
+                message[: min(starts)]
+                + "the parser's reply could not be read (details hidden: they quote the forecast)"
+            )
+            record.args = ()
+        return True
+
+
+_hide_forecast_text = HideForecastText()
+for _logger_name in (
+    "forecasting_tools.ai_models.model_interfaces.outputs_text",
+    "forecasting_tools.util.misc",  # logs every retry with the error's text
+):
+    logging.getLogger(_logger_name).addFilter(_hide_forecast_text)
 
 
 async def structure_output_by_majority(
@@ -437,14 +478,28 @@ async def structure_output_by_majority(
         raise ValueError("Number of samples must be at least 1")
 
     async def read_once() -> T:
-        return await _template_structure_output(
-            text_to_structure,
-            output_type,
-            model=model,
-            num_validation_samples=1,
-            allowed_tries=allowed_tries,
-            additional_instructions=additional_instructions,
-        )
+        try:
+            return await _template_structure_output(
+                text_to_structure,
+                output_type,
+                model=model,
+                num_validation_samples=1,
+                allowed_tries=allowed_tries,
+                additional_instructions=additional_instructions,
+            )
+        except Exception as error:
+            text = str(error)
+            if not any(phrase in text for phrase in _PARSER_ERROR_PHRASES):
+                raise  # e.g. an API error, which does not quote the forecast
+            if "not explicitly given" in text:
+                reason = (
+                    "The parser declined to read the forecast: the text treats the "
+                    "question as already resolved, or gives no clear final answer."
+                )
+            else:
+                reason = "The parser's replies could not be read as a forecast."
+            # "from None" keeps the original error out of any traceback.
+            raise ParserFailed(reason) from None
 
     readings = [await read_once() for _ in range(num_validation_samples)]
     if all(reading == readings[0] for reading in readings):
