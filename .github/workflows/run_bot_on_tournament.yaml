@@ -11,6 +11,10 @@ name: Forecast on new AI tournament questions
 # LOOP_MINUTES, then starts the next run and ends. The schedule below is only
 # a backup that restarts this chain if it ever breaks.
 #
+# If GitHub loses the machine in the middle of a run, the run cannot start the
+# next one (on 24 December 2026 this stopped the bot for almost 6 hours). The
+# restart_job below then does it from another machine.
+#
 # Runs never overlap (see concurrency): a run started while another is going
 # waits, and only the newest waiting run is kept. Backup runs that fire while
 # the chain is alive are therefore cancelled; that is expected.
@@ -48,6 +52,10 @@ jobs:
     runs-on: ubuntu-latest
     # GitHub-hosted jobs may run for at most 6 hours.
     timeout-minutes: 355
+    # "success" once the next run has been started, "skipped" if it should not
+    # be, and empty if the machine was lost before getting that far.
+    outputs:
+      next_run: ${{ steps.next_run.outcome }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -74,6 +82,7 @@ jobs:
       # run was cancelled by hand, and not when the setup above failed (that
       # would start a new run every minute until someone notices).
       - name: Start the next run
+        id: next_run
         if: ${{ !cancelled() && steps.loop.outcome != 'skipped' }}
         run: bash .github/scripts/start_next_run.sh
         env:
@@ -86,4 +95,20 @@ jobs:
           bash .github/scripts/notify_discord.sh "cirrus: \"$WORKFLOW_NAME\" failed outside the forecasting loop. $RUN_URL"
         env:
           WORKFLOW_NAME: ${{ github.workflow }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+
+  # Normally skipped. Not when the run was cancelled by hand.
+  restart_job:
+    needs: forecast_job
+    if: ${{ !cancelled() && needs.forecast_job.outputs.next_run != 'success' && needs.forecast_job.outputs.next_run != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Start the next run if the forecasting loop was cut off
+        run: bash .github/scripts/restart_after_crash.sh
+        env:
+          FORECAST_JOB: forecast_job
+          GH_TOKEN: ${{ github.token }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
